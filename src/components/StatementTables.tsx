@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { CATEGORY_STYLES } from '../core/categories';
-import {
+import { Filter, Lock, Pencil, Settings, Trash2 } from 'lucide-react';
+import { getCategoryBadgeClass } from '../core/categories';
+import { formatDisplayDate, formatMXN } from '../core/financeEngine';
+import type {
   CategoryBreakdown,
+  CreditCardConfig,
+  CreditCardSummary,
   StatementLedgerRow,
   Transaction,
 } from '../types/finance';
@@ -10,13 +13,16 @@ import {
 interface StatementTablesProps {
   bankLedger: StatementLedgerRow[];
   walletLedger: StatementLedgerRow[];
+  creditLedger: StatementLedgerRow[];
+  creditCardConfig: CreditCardConfig;
+  creditSummary: CreditCardSummary;
   categoryBreakdown: CategoryBreakdown[];
   onEdit: (tx: Transaction) => void;
   onDelete: (id: string) => void;
+  onOpenCreditConfig: () => void;
 }
 
-const fmt = (n: number) =>
-  new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+const fmt = (n: number) => formatMXN(n);
 
 const toCleanTransaction = (row: StatementLedgerRow): Transaction => ({
   id: row.id,
@@ -33,15 +39,21 @@ const toCleanTransaction = (row: StatementLedgerRow): Transaction => ({
 export function StatementTables({
   bankLedger,
   walletLedger,
+  creditLedger,
+  creditCardConfig,
+  creditSummary,
   categoryBreakdown,
   onEdit,
   onDelete,
+  onOpenCreditConfig,
 }: StatementTablesProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('TODAS');
 
   const allCategories = Array.from(
-  new Set<string>([...bankLedger, ...walletLedger].map((item) => item.categoria))
-  );
+    new Set<string>(
+      [...bankLedger, ...walletLedger, ...creditLedger].map((item) => item.categoria)
+    )
+  ).sort();
 
   const effectiveCategory =
     selectedCategory === 'TODAS' || allCategories.includes(selectedCategory)
@@ -56,96 +68,147 @@ export function StatementTables({
     return [...filtered].reverse();
   };
 
-  const renderLedgerTable = (
-    title: string,
-    accentClass: string,
-    rows: StatementLedgerRow[]
-  ) => {
+  const renderLedgerTable = ({
+    title,
+    subtitle,
+    balanceLabel,
+    balanceValue,
+    headerBgColor,
+    headerClassName,
+    rows,
+    amountColumnLabel,
+    balanceColumnLabel,
+    extraHeaderAction,
+  }: {
+    title: string;
+    subtitle?: string;
+    balanceLabel: string;
+    balanceValue: number;
+    headerBgColor?: string;
+    headerClassName?: string;
+    rows: StatementLedgerRow[];
+    amountColumnLabel: string;
+    balanceColumnLabel: string;
+    extraHeaderAction?: React.ReactNode;
+  }) => {
     const visibleRows = filterRows(rows);
-    const currentSubtotal = rows.length > 0 ? rows[rows.length - 1].saldoAcumulado : 0;
 
     return (
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className={`flex items-center justify-between px-5 py-3.5 text-white ${accentClass}`}>
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-white ${headerClassName ?? ''}`}
+          style={headerBgColor ? { backgroundColor: headerBgColor } : undefined}
+        >
           <div>
-            <h3 className="text-sm font-bold">{title}</h3>
-            <p className="text-xs opacity-85">{visibleRows.length} movimientos mostrados</p>
+            <h3 className="text-sm font-bold sm:text-base">{title}</h3>
+            <p className="text-xs text-white/85">
+              {visibleRows.length}{' '}
+              {visibleRows.length === 1 ? 'movimiento mostrado' : 'movimientos mostrados'}
+              {subtitle ? ` · ${subtitle}` : ''}
+            </p>
           </div>
-          <div className="text-right">
-            <span className="block text-[11px] uppercase opacity-80">Saldo en cuenta</span>
-            <span className="text-base font-bold">{fmt(currentSubtotal)}</span>
+          <div className="flex items-center gap-3">
+            {extraHeaderAction}
+            <div className="text-right">
+              <span className="block text-[10px] font-semibold tracking-wider text-white/80 uppercase">
+                {balanceLabel}
+              </span>
+              <span className="text-lg font-bold tracking-tight">{fmt(balanceValue)}</span>
+            </div>
           </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
+          <table className="w-full min-w-150 border-collapse text-left text-xs sm:text-sm">
+            <thead>
+              <tr className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                 <th className="px-4 py-2.5">Fecha</th>
                 <th className="px-4 py-2.5">Concepto</th>
                 <th className="px-4 py-2.5">Categoría</th>
-                <th className="px-4 py-2.5 text-right">Monto</th>
-                <th className="px-4 py-2.5 text-right">Saldo</th>
+                <th className="px-4 py-2.5 text-right">{amountColumnLabel}</th>
+                <th className="px-4 py-2.5 text-right">{balanceColumnLabel}</th>
                 <th className="px-4 py-2.5 text-center">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">
+                  <td
+                    colSpan={6}
+                    className="px-4 py-8 text-center text-xs text-slate-400"
+                  >
                     No hay movimientos registrados en esta vista.
                   </td>
                 </tr>
               ) : (
                 visibleRows.map((row) => {
-                  const badgeStyle =
-                    CATEGORY_STYLES[row.categoria]?.badge ?? 'bg-slate-100 text-slate-700';
-                  const isPositive = row.efectoEnCuenta >= 0;
-
+                  const isPositive = row.efecto >= 0;
                   return (
-                    <tr key={row.id} className="hover:bg-slate-50/80">
-                      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-500">
-                        <div>{row.fecha}</div>
-                        {row.hora && <div className="text-[11px] text-slate-400">{row.hora}</div>}
+                    <tr key={row.id} className="transition hover:bg-slate-50/70">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600">
+                        {formatDisplayDate(row.fecha)}
                       </td>
-                      <td className="px-4 py-2.5 font-medium text-slate-800">{row.concepto}</td>
+                      <td className="px-4 py-2.5 text-xs font-medium text-slate-800">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{row.concepto}</span>
+                          {row.esAutomatico && (
+                            <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-700 ring-1 ring-cyan-200">
+                              Auto
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-2.5">
                         <span
-                          className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${badgeStyle}`}
+                          className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${getCategoryBadgeClass(
+                            row.categoria
+                          )}`}
                         >
                           {row.categoria}
                         </span>
                       </td>
                       <td
-                        className={`whitespace-nowrap px-4 py-2.5 text-right font-semibold ${
+                        className={`whitespace-nowrap px-4 py-2.5 text-right text-xs font-semibold ${
                           isPositive ? 'text-emerald-600' : 'text-rose-600'
                         }`}
                       >
                         {isPositive ? '+' : ''}
-                        {fmt(row.efectoEnCuenta)}
+                        {fmt(row.efecto)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs text-slate-600">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs font-bold text-slate-900">
                         {fmt(row.saldoAcumulado)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onEdit(toCleanTransaction(row))}
-                            className="rounded p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-600"
-                            title="Editar movimiento"
+                      <td className="px-4 py-2.5 text-center">
+                        {row.esAutomatico ? (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                            title="Calculado automáticamente según tu configuración de corte"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDelete(row.id)}
-                            className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
-                            title="Eliminar movimiento"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                            <Lock className="h-3.5 w-3.5" />
+                            Auto
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEdit(toCleanTransaction(row))}
+                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-blue-50 hover:text-blue-600"
+                              title="Editar movimiento"
+                              aria-label="Editar movimiento"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDelete(row.id)}
+                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                              title="Eliminar movimiento"
+                              aria-label="Eliminar movimiento"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -154,21 +217,26 @@ export function StatementTables({
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
     );
   };
 
+  const bankBalance = bankLedger.length > 0 ? bankLedger[bankLedger.length - 1].saldoAcumulado : 0;
+  const walletBalance =
+    walletLedger.length > 0 ? walletLedger[walletLedger.length - 1].saldoAcumulado : 0;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-          <SlidersHorizontal className="h-4 w-4 text-slate-500" />
+      {/* Barra de filtro */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
+        <div className="flex items-center gap-2 text-sm text-slate-600">
+          <Filter className="h-4 w-4 text-slate-400" />
           <span>Filtrar tablas por categoría:</span>
         </div>
         <select
           value={effectiveCategory}
           onChange={(e) => setSelectedCategory(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
+          className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 outline-none transition focus:border-slate-400 sm:text-sm"
         >
           <option value="TODAS">Todas las categorías (Ingresos y Egresos)</option>
           {allCategories.map((cat) => (
@@ -179,45 +247,82 @@ export function StatementTables({
         </select>
       </div>
 
+      {/* Banco y Cartera */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        {renderLedgerTable('Estado de Cuenta: Cuenta Bancaria', 'bg-blue-600', bankLedger)}
-        {renderLedgerTable('Estado de Cuenta: Cartera (Efectivo)', 'bg-emerald-600', walletLedger)}
+        {renderLedgerTable({
+          title: 'Estado de Cuenta: Cuenta Bancaria',
+          balanceLabel: 'Saldo en cuenta',
+          balanceValue: bankBalance,
+          headerClassName: 'bg-blue-600',
+          rows: bankLedger,
+          amountColumnLabel: 'Monto',
+          balanceColumnLabel: 'Saldo',
+        })}
+
+        {renderLedgerTable({
+          title: 'Estado de Cuenta: Cartera (Efectivo)',
+          balanceLabel: 'Saldo en cuenta',
+          balanceValue: walletBalance,
+          headerClassName: 'bg-emerald-600',
+          rows: walletLedger,
+          amountColumnLabel: 'Monto',
+          balanceColumnLabel: 'Saldo',
+        })}
       </div>
 
+      {/* Tarjeta de Crédito (ancho completo) */}
+      {renderLedgerTable({
+        title: `Estado de Cuenta: ${creditCardConfig.nombre}`,
+        subtitle: `Límite ${fmt(creditSummary.limiteCredito)} · Próximo corte ${formatDisplayDate(creditSummary.fechaProximoCorte)}`,
+        balanceLabel: 'Disponible actual',
+        balanceValue: creditSummary.saldoDisponible,
+        headerBgColor: creditCardConfig.colorHex,
+        rows: creditLedger,
+        amountColumnLabel: 'Cargo / Pago',
+        balanceColumnLabel: 'Disponible',
+        extraHeaderAction: (
+          <button
+            type="button"
+            onClick={onOpenCreditConfig}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/25"
+            title="Configurar tarjeta"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Configurar
+          </button>
+        ),
+      })}
+
+      {/* Resumen de categorías si existen egresos */}
       {categoryBreakdown.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="mb-3 text-sm font-bold text-slate-900">
-            Distribución Acumulada de Egresos por Categoría
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h3 className="mb-3 text-sm font-semibold text-slate-900">
+            Distribución de egresos por categoría (incluye tarjeta)
           </h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {categoryBreakdown.map((item) => (
               <div
                 key={item.categoria}
-                onClick={() =>
-                  setSelectedCategory((prev) =>
-                    prev === item.categoria ? 'TODAS' : item.categoria
-                  )
-                }
-                className="cursor-pointer rounded-lg border border-slate-200 p-3 transition hover:border-blue-400 hover:bg-slate-50"
+                className="rounded-xl border border-slate-100 bg-slate-50/70 p-3"
               >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800">{item.categoria}</span>
-                  <span className="font-mono text-slate-500">{item.porcentaje.toFixed(1)}%</span>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium text-slate-700">{item.categoria}</span>
+                  <span className="font-bold text-slate-900">{fmt(item.total)}</span>
                 </div>
-                <div className="mt-1.5 flex items-baseline justify-between">
-                  <span className="text-base font-bold text-slate-900">{fmt(item.total)}</span>
-                  <span className="text-xs text-slate-500">{item.cantidad} movs.</span>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                   <div
-                    className="h-full bg-blue-600"
-                    style={{ width: `${Math.min(item.porcentaje, 100)}%` }}
+                    className="h-full rounded-full bg-slate-800"
+                    style={{ width: `${Math.min(100, item.porcentaje)}%` }}
                   />
                 </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {item.porcentaje.toFixed(1)}% · {item.cantidad}{' '}
+                  {item.cantidad === 1 ? 'registro' : 'registros'}
+                </p>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

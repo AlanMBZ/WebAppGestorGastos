@@ -1,201 +1,243 @@
-import { jsPDF } from 'jspdf';
+import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { CATEGORY_STYLES } from '../core/categories';
 import {
-  buildAccountLedger,
-  calculateAccountSummary,
+  formatDisplayDate,
+  formatMXN,
   getCurrentLocalDateTime,
-  groupExpensesByCategory,
 } from '../core/financeEngine';
-import { Transaction } from '../types/finance';
+import type { ExportContext } from './dataExchangeService';
 
-const fmtMoney = (n: number) =>
-  new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
+type JsPDFWithAutoTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
-export const pdfReportService = {
-  generateStatementPDF(transactions: Transaction[]): void {
-    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const { fecha, hora } = getCurrentLocalDateTime();
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [8, 145, 178];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
 
-    const banco = calculateAccountSummary(transactions, 'banco');
-    const cartera = calculateAccountSummary(transactions, 'cartera');
-    const totalLiquidez = banco.saldoActual + cartera.saldoActual;
-    const categorias = groupExpensesByCategory(transactions);
+export function generateStatementPDF(ctx: ExportContext): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPDFWithAutoTable;
+  const { fecha, hora } = getCurrentLocalDateTime();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  const cardRgb = hexToRgb(ctx.creditCardConfig.colorHex);
 
-    // Encabezado oscuro tipo estado de cuenta
-    doc.setFillColor(15, 23, 42);
-    doc.rect(0, 0, 210, 32, 'F');
+  // Encabezado
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pageWidth, 26, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('Control Financiero y Estado de Cuenta', margin, 11.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text(
+    `Generado el ${formatDisplayDate(fecha)} a las ${hora}  ·  ${ctx.transactions.length} registros`,
+    margin,
+    18.5
+  );
 
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
+  // Cuadrícula 2x2 de tarjetas
+  const gap = 4;
+  const cardW = (contentWidth - gap) / 2;
+  const cardH = 21;
+  let y = 32;
+
+  const drawLightCard = (
+    x: number,
+    topY: number,
+    accent: [number, number, number],
+    title: string,
+    amount: string,
+    detail: string
+  ) => {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, topY, cardW, cardH, 2.5, 2.5, 'FD');
+    doc.setFillColor(accent[0], accent[1], accent[2]);
+    doc.rect(x, topY, 2.2, cardH, 'F');
+    doc.setTextColor(100, 116, 139);
     doc.setFont('helvetica', 'bold');
-    doc.text('ESTADO DE CUENTA PERSONAL', 14, 14);
-
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(203, 213, 225);
-    doc.text(
-      `Corte histórico generado: ${fecha} ${hora} hrs  |  Movimientos: ${transactions.length}`,
-      14,
-      22
-    );
-
-    // Tarjetas resumen de liquidez
-    const drawCard = (
-      x: number,
-      title: string,
-      amount: number,
-      sub: string,
-      accent: [number, number, number]
-    ) => {
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(x, 38, 58, 22, 2, 2, 'FD');
-      doc.setFillColor(...accent);
-      doc.rect(x, 38, 2.5, 22, 'F');
-
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.setFont('helvetica', 'bold');
-      doc.text(title, x + 6, 44.5);
-
-      doc.setFontSize(12);
-      doc.setTextColor(15, 23, 42);
-      doc.text(fmtMoney(amount), x + 6, 51.5);
-
-      doc.setFontSize(7.5);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 116, 139);
-      doc.text(sub, x + 6, 56.5);
-    };
-
-    drawCard(
-      14,
-      'CUENTA BANCARIA',
-      banco.saldoActual,
-      `Ingresos: ${fmtMoney(banco.ingresos)}`,
-      [37, 99, 235]
-    );
-    drawCard(
-      76,
-      'CARTERA (EFECTIVO)',
-      cartera.saldoActual,
-      `Gastos: ${fmtMoney(cartera.egresos)}`,
-      [16, 185, 129]
-    );
-    drawCard(
-      138,
-      'LIQUIDEZ TOTAL',
-      totalLiquidez,
-      `Gasto total: ${fmtMoney(banco.egresos + cartera.egresos)}`,
-      [15, 23, 42]
-    );
-
-    // Tabla 1: Clasificación de gastos por categoría
-    doc.setFontSize(11);
-    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(title.toUpperCase(), x + 5, topY + 6);
     doc.setTextColor(15, 23, 42);
-    doc.text('1. Clasificación de Egresos por Categoría', 14, 70);
+    doc.setFontSize(12.5);
+    doc.text(amount, x + 5, topY + 13);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    doc.text(detail, x + 5, topY + 18);
+  };
+
+  drawLightCard(
+    margin,
+    y,
+    [37, 99, 235],
+    'Cuenta Bancaria',
+    formatMXN(ctx.bankSummary.saldoActual),
+    `Ing: ${formatMXN(ctx.bankSummary.ingresos)}  ·  Gas: ${formatMXN(ctx.bankSummary.gastos)}`
+  );
+
+  drawLightCard(
+    margin + cardW + gap,
+    y,
+    [16, 185, 129],
+    'Cartera (Efectivo)',
+    formatMXN(ctx.walletSummary.saldoActual),
+    `Ing: ${formatMXN(ctx.walletSummary.ingresos)}  ·  Gas: ${formatMXN(ctx.walletSummary.gastos)}`
+  );
+
+  y += cardH + gap;
+
+  drawLightCard(
+    margin,
+    y,
+    cardRgb,
+    `Tarjeta: ${ctx.creditCardConfig.nombre}`,
+    `${formatMXN(ctx.creditSummary.saldoDisponible)} disp.`,
+    `Lím: ${formatMXN(ctx.creditSummary.limiteCredito)}  ·  Usado: ${formatMXN(
+      ctx.creditSummary.saldoUtilizadoCiclo
+    )}  ·  Corte: ${formatDisplayDate(ctx.creditSummary.fechaProximoCorte)}`
+  );
+
+  // Liquidez Consolidada (oscura)
+  doc.setFillColor(15, 23, 42);
+  doc.roundedRect(margin + cardW + gap, y, cardW, cardH, 2.5, 2.5, 'F');
+  doc.setTextColor(148, 163, 184);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.text('LIQUIDEZ NETA CONSOLIDADA', margin + cardW + gap + 5, y + 6);
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(12.5);
+  doc.text(formatMXN(ctx.consolidatedLiquidity), margin + cardW + gap + 5, y + 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(203, 213, 225);
+  doc.text(
+    `Gasto operativo total: ${formatMXN(ctx.totalOperationalExpenses)}`,
+    margin + cardW + gap + 5,
+    y + 18
+  );
+
+  y += cardH + 9;
+
+  const ensureSpace = (minSpace: number) => {
+    if (y > doc.internal.pageSize.getHeight() - minSpace) {
+      doc.addPage();
+      y = 18;
+    }
+  };
+
+  // Tabla 1: Categorías
+  if (ctx.categoryBreakdown.length > 0) {
+    ensureSpace(35);
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('Clasificación de Egresos por Categoría', margin, y);
+    y += 3;
 
     autoTable(doc, {
-      startY: 73,
-      head: [['Categoría', 'Movimientos', 'Total Gastado', '% del Total']],
-      body:
-        categorias.length > 0
-          ? categorias.map((c) => [
-              c.categoria,
-              String(c.cantidad),
-              fmtMoney(c.total),
-              `${c.porcentaje.toFixed(1)}%`,
-            ])
-          : [['Sin egresos registrados', '0', fmtMoney(0), '0.0%']],
-      theme: 'striped',
-      headStyles: { fillColor: [30, 41, 59], fontSize: 8.5 },
-      bodyStyles: { fontSize: 8 },
+      startY: y,
+      head: [['Categoría', 'Movimientos', 'Participación', 'Total']],
+      body: ctx.categoryBreakdown.map((item) => [
+        item.categoria,
+        String(item.cantidad),
+        `${item.porcentaje.toFixed(1)}%`,
+        formatMXN(item.total),
+      ]),
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
       columnStyles: {
         1: { halign: 'center' },
-        2: { halign: 'right', fontStyle: 'bold' },
-        3: { halign: 'right' },
+        2: { halign: 'right' },
+        3: { halign: 'right', fontStyle: 'bold' },
       },
-      didParseCell: (data) => {
-        if (data.section === 'body' && data.column.index === 0) {
-          const style = CATEGORY_STYLES[String(data.cell.raw)];
-          if (style) {
-            data.cell.styles.textColor = style.hex;
-          }
-        }
-      },
-      margin: { left: 14, right: 14 },
+      margin: { left: margin, right: margin },
     });
 
-    // Helper para tablas de estado de cuenta por fuente
-    const renderLedgerSection = (
-      title: string,
-      account: 'banco' | 'cartera',
-      headerColor: [number, number, number]
-    ) => {
-      const ledger = buildAccountLedger(transactions, account);
-      const prevFinalY =
-        (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 73;
-      let startHeadingY = prevFinalY + 10;
+    y = (doc.lastAutoTable?.finalY ?? y) + 9;
+  }
 
-      // Evita que el título quede huérfano al final de la página
-      if (startHeadingY + 26 > pageHeight - 14) {
-        doc.addPage();
-        startHeadingY = 18;
-      }
+  const renderLedgerSection = (
+    title: string,
+    rows: ExportContext['bankLedger'],
+    headerColor: [number, number, number],
+    amountCol: string,
+    balanceCol: string,
+    finalBalanceLabel: string,
+    finalBalanceValue: number
+  ) => {
+    ensureSpace(36);
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(`${title}  —  ${finalBalanceLabel}: ${formatMXN(finalBalanceValue)}`, margin, y);
+    y += 3;
 
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 23, 42);
-      doc.text(title, 14, startHeadingY);
+    const body =
+      rows.length === 0
+        ? [['-', 'Sin movimientos registrados', '-', '-', '-']]
+        : rows.map((r) => [
+            formatDisplayDate(r.fecha),
+            `${r.concepto}${r.esAutomatico ? ' [Auto]' : ''}`,
+            r.categoria,
+            `${r.efecto >= 0 ? '+' : ''}${formatMXN(r.efecto)}`,
+            formatMXN(r.saldoAcumulado),
+          ]);
 
-      autoTable(doc, {
-        startY: startHeadingY + 3,
-        head: [['Fecha', 'Concepto', 'Categoría', 'Movimiento', 'Saldo']],
-        body:
-          ledger.length > 0
-            ? ledger.map((row) => [
-                row.fecha,
-                row.concepto,
-                row.categoria,
-                `${row.efectoEnCuenta >= 0 ? '+' : ''}${fmtMoney(row.efectoEnCuenta)}`,
-                fmtMoney(row.saldoAcumulado),
-              ])
-            : [['—', 'Sin movimientos en esta cuenta', '—', '—', fmtMoney(0)]],
-        theme: 'grid',
-        headStyles: { fillColor: headerColor, fontSize: 8.5 },
-        bodyStyles: { fontSize: 7.8 },
-        columnStyles: {
-          0: { cellWidth: 22 },
-          3: { halign: 'right', fontStyle: 'bold' },
-          4: { halign: 'right' },
-        },
-        didParseCell: (data) => {
-          if (data.section !== 'body') return;
-          if (data.column.index === 2) {
-            const style = CATEGORY_STYLES[String(data.cell.raw)];
-            if (style) {
-              data.cell.styles.textColor = style.hex;
-            }
-          }
-          if (data.column.index === 3) {
-            const val = String(data.cell.raw);
-            if (val !== '—') {
-              data.cell.styles.textColor = val.startsWith('+')
-                ? [22, 163, 74]
-                : [220, 38, 38];
-            }
-          }
-        },
-        margin: { left: 14, right: 14 },
-      });
-    };
+    autoTable(doc, {
+      startY: y,
+      head: [['Fecha', 'Concepto', 'Categoría', amountCol, balanceCol]],
+      body,
+      styles: { fontSize: 7.5, cellPadding: 2 },
+      headStyles: { fillColor: headerColor, textColor: 255 },
+      columnStyles: {
+        0: { cellWidth: 21 },
+        3: { halign: 'right', cellWidth: 26 },
+        4: { halign: 'right', cellWidth: 26, fontStyle: 'bold' },
+      },
+      margin: { left: margin, right: margin },
+    });
 
-    renderLedgerSection('2. Estado de Cuenta: Cuenta Bancaria', 'banco', [37, 99, 235]);
-    renderLedgerSection('3. Estado de Cuenta: Cartera (Efectivo)', 'cartera', [5, 150, 105]);
+    y = (doc.lastAutoTable?.finalY ?? y) + 9;
+  };
 
-    doc.save(`estado-cuenta-personal-${fecha}.pdf`);
-  },
-};
+  renderLedgerSection(
+    'Estado de Cuenta: Cuenta Bancaria',
+    ctx.bankLedger,
+    [37, 99, 235],
+    'Monto',
+    'Saldo',
+    'Saldo',
+    ctx.bankSummary.saldoActual
+  );
+
+  renderLedgerSection(
+    'Estado de Cuenta: Cartera (Efectivo)',
+    ctx.walletLedger,
+    [16, 185, 129],
+    'Monto',
+    'Saldo',
+    'Saldo',
+    ctx.walletSummary.saldoActual
+  );
+
+  renderLedgerSection(
+    `Estado de Cuenta: ${ctx.creditCardConfig.nombre}`,
+    ctx.creditLedger,
+    cardRgb,
+    'Cargo / Pago',
+    'Disponible',
+    'Disponible',
+    ctx.creditSummary.saldoDisponible
+  );
+
+  doc.save(`estado-cuenta-${fecha}.pdf`);
+}
