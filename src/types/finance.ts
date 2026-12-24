@@ -3,14 +3,14 @@ export type TransactionKind = 'egreso' | 'ingreso' | 'transferencia';
 
 export type ExpenseCategory =
   | 'Comida, antojos y bebidas'
-  | 'Herramientas, electrónica y papelería'
+  | 'Compras en línea'
   | 'Transporte y movilidad'
   | 'Salud y gimnasio'
-  | 'Libros y hobbies'
+  | 'Videojuegos y hobbies'
   | 'Súper, ropa y hogar'
   | 'Suscripciones y plataformas'
   | 'Mascota y cuidado personal'
-  | 'Tanda y compromisos'
+  | 'Tarjeta y compromisos'
   | 'Telefonía y saldo'
   | 'Otros';
 
