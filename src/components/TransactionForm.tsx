@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { ArrowLeftRight, Check, Plus, Save, X } from 'lucide-react';
 import { EXPENSE_CATEGORIES } from '../core/categories';
 import { getCurrentLocalDateTime } from '../core/financeEngine';
@@ -17,19 +17,31 @@ interface TransactionFormProps {
   onCancelEdit: () => void;
 }
 
+const isValidExpenseCategory = (value: string): value is ExpenseCategory =>
+  EXPENSE_CATEGORIES.includes(value as ExpenseCategory);
+
 export function TransactionForm({
   editingTx,
   onAdd,
   onUpdate,
   onCancelEdit,
 }: TransactionFormProps) {
-  const [tipo, setTipo] = useState<TransactionKind>('egreso');
-  const [concepto, setConcepto] = useState('');
-  const [monto, setMonto] = useState('');
-  const [cuenta, setCuenta] = useState<AccountType>('cartera');
-  const [categoria, setCategoria] = useState<ExpenseCategory>('Comida, antojos y bebidas');
-  const [fecha, setFecha] = useState(() => getCurrentLocalDateTime().fecha);
-  const [hora, setHora] = useState(() => getCurrentLocalDateTime().hora);
+  const initialNow = getCurrentLocalDateTime();
+  const hasLegacyCategory =
+    editingTx?.tipo === 'egreso' && !isValidExpenseCategory(editingTx.categoria);
+
+  const [tipo, setTipo] = useState<TransactionKind>(editingTx?.tipo ?? 'egreso');
+  const [concepto, setConcepto] = useState(editingTx?.concepto ?? '');
+  const [monto, setMonto] = useState(editingTx ? String(editingTx.monto) : '');
+  const [cuenta, setCuenta] = useState<AccountType>(editingTx?.cuenta ?? 'cartera');
+  const [categoria, setCategoria] = useState<ExpenseCategory>(() => {
+    if (editingTx?.tipo === 'egreso' && isValidExpenseCategory(editingTx.categoria)) {
+      return editingTx.categoria;
+    }
+    return hasLegacyCategory ? 'Otros' : EXPENSE_CATEGORIES[0];
+  });
+  const [fecha, setFecha] = useState(editingTx?.fecha ?? initialNow.fecha);
+  const [hora, setHora] = useState(editingTx?.hora ?? initialNow.hora);
 
   const resetToNow = () => {
     const now = getCurrentLocalDateTime();
@@ -39,26 +51,10 @@ export function TransactionForm({
     setHora(now.hora);
   };
 
-  useEffect(() => {
-    if (editingTx) {
-      setTipo(editingTx.tipo);
-      setConcepto(editingTx.concepto);
-      setMonto(String(editingTx.monto));
-      setCuenta(editingTx.cuenta);
-      if (editingTx.tipo === 'egreso') {
-        setCategoria(editingTx.categoria as ExpenseCategory);
-      }
-      setFecha(editingTx.fecha);
-      setHora(editingTx.hora ?? getCurrentLocalDateTime().hora);
-    } else {
-      resetToNow();
-    }
-  }, [editingTx]);
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const numericAmount = parseFloat(monto);
-    if (!concepto.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
+    if (!concepto.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) return;
 
     const now = getCurrentLocalDateTime();
     const finalFecha = fecha || now.fecha;
@@ -76,12 +72,12 @@ export function TransactionForm({
 
     if (editingTx) {
       onUpdate({
-        ...editingTx,
+        id: editingTx.id,
         tipo,
         concepto: concepto.trim(),
         monto: numericAmount,
         cuenta,
-        cuentaDestino,
+        ...(cuentaDestino ? { cuentaDestino } : {}),
         categoria: finalCategory,
         fecha: finalFecha,
         hora: finalHora,
@@ -93,7 +89,7 @@ export function TransactionForm({
         concepto: concepto.trim(),
         monto: numericAmount,
         cuenta,
-        cuentaDestino,
+        ...(cuentaDestino ? { cuentaDestino } : {}),
         categoria: finalCategory,
         fecha: finalFecha,
         hora: finalHora,
@@ -149,6 +145,14 @@ export function TransactionForm({
           </button>
         </div>
       </div>
+
+      {hasLegacyCategory && tipo === 'egreso' && editingTx && (
+        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          La categoría anterior (<strong>{editingTx.categoria}</strong>) ya no existe en el
+          catálogo actual. Se preseleccionó <strong>Otros</strong>; elige otra si deseas
+          reclasificarlo.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="sm:col-span-2">
@@ -218,7 +222,8 @@ export function TransactionForm({
               }`}
             >
               <input
-                type="checkbox"
+                type="radio"
+                name="cuenta"
                 checked={cuenta === 'cartera'}
                 onChange={() => setCuenta('cartera')}
                 className="h-4 w-4 accent-emerald-600"
@@ -234,7 +239,8 @@ export function TransactionForm({
               }`}
             >
               <input
-                type="checkbox"
+                type="radio"
+                name="cuenta"
                 checked={cuenta === 'banco'}
                 onChange={() => setCuenta('banco')}
                 className="h-4 w-4 accent-blue-600"

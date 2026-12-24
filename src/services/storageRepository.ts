@@ -1,3 +1,4 @@
+import { sanitizeTransaction } from '../core/financeEngine';
 import { Transaction } from '../types/finance';
 
 const STORAGE_KEY = 'estado_cuenta_personal_v1';
@@ -7,8 +8,11 @@ export const storageRepository = {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((item) => sanitizeTransaction(item))
+        .filter((tx): tx is Transaction => tx !== null);
     } catch (error) {
       console.error('Error leyendo localStorage:', error);
       return [];

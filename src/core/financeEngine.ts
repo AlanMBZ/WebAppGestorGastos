@@ -4,7 +4,14 @@ import {
   CategoryBreakdown,
   StatementLedgerRow,
   Transaction,
+  TransactionCategory,
+  TransactionKind,
 } from '../types/finance';
+
+const VALID_KINDS = new Set<TransactionKind>(['egreso', 'ingreso', 'transferencia']);
+const VALID_ACCOUNTS = new Set<AccountType>(['banco', 'cartera']);
+
+const round2 = (value: number): number => Math.round(value * 100) / 100 || 0;
 
 export const getCurrentLocalDateTime = () => {
   const now = new Date();
@@ -14,6 +21,70 @@ export const getCurrentLocalDateTime = () => {
   const hh = String(now.getHours()).padStart(2, '0');
   const min = String(now.getMinutes()).padStart(2, '0');
   return { fecha: `${yyyy}-${mm}-${dd}`, hora: `${hh}:${min}` };
+};
+
+export const sanitizeTransaction = (raw: unknown): Transaction | null => {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.tipo !== 'string' || !VALID_KINDS.has(obj.tipo as TransactionKind)) {
+    return null;
+  }
+  if (typeof obj.cuenta !== 'string' || !VALID_ACCOUNTS.has(obj.cuenta as AccountType)) {
+    return null;
+  }
+  if (typeof obj.concepto !== 'string' || obj.concepto.trim().length === 0) {
+    return null;
+  }
+  if (typeof obj.fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.fecha.trim())) {
+    return null;
+  }
+  if (typeof obj.monto !== 'number' || !Number.isFinite(obj.monto) || obj.monto <= 0) {
+    return null;
+  }
+
+  const tipo = obj.tipo as TransactionKind;
+  const cuenta = obj.cuenta as AccountType;
+  const id =
+    typeof obj.id === 'string' && obj.id.trim().length > 0
+      ? obj.id.trim()
+      : crypto.randomUUID();
+  const hora =
+    typeof obj.hora === 'string' && obj.hora.trim().length > 0
+      ? obj.hora.trim()
+      : undefined;
+
+  let categoria: TransactionCategory = 'Otros';
+  let cuentaDestino: AccountType | undefined = undefined;
+
+  if (tipo === 'ingreso') {
+    categoria = 'Ingresos';
+  } else if (tipo === 'transferencia') {
+    categoria = 'Transferencia interna';
+    const rawDest = obj.cuentaDestino;
+    cuentaDestino =
+      typeof rawDest === 'string' &&
+      VALID_ACCOUNTS.has(rawDest as AccountType) &&
+      rawDest !== cuenta
+        ? (rawDest as AccountType)
+        : cuenta === 'banco'
+        ? 'cartera'
+        : 'banco';
+  } else if (typeof obj.categoria === 'string' && obj.categoria.trim().length > 0) {
+    categoria = obj.categoria.trim() as TransactionCategory;
+  }
+
+  return {
+    id,
+    fecha: obj.fecha.trim(),
+    ...(hora ? { hora } : {}),
+    concepto: obj.concepto.trim(),
+    monto: round2(obj.monto),
+    tipo,
+    cuenta,
+    ...(cuentaDestino ? { cuentaDestino } : {}),
+    categoria,
+  };
 };
 
 export const calculateAccountSummary = (
@@ -37,11 +108,11 @@ export const calculateAccountSummary = (
   }
 
   return {
-    ingresos,
-    egresos,
-    transferenciasRecibidas,
-    transferenciasEnviadas,
-    saldoActual: ingresos + transferenciasRecibidas - egresos - transferenciasEnviadas,
+    ingresos: round2(ingresos),
+    egresos: round2(egresos),
+    transferenciasRecibidas: round2(transferenciasRecibidas),
+    transferenciasEnviadas: round2(transferenciasEnviadas),
+    saldoActual: round2(ingresos + transferenciasRecibidas - egresos - transferenciasEnviadas),
   };
 };
 
@@ -50,12 +121,19 @@ export const buildAccountLedger = (
   account: AccountType
 ): StatementLedgerRow[] => {
   const relevant = transactions
+    .map((tx, idx) => ({ tx, idx }))
     .filter(
-      (tx) =>
+      ({ tx }) =>
         tx.cuenta === account ||
         (tx.tipo === 'transferencia' && tx.cuentaDestino === account)
     )
-    .sort((a, b) => `${a.fecha} ${a.hora ?? '00:00'}`.localeCompare(`${b.fecha} ${b.hora ?? '00:00'}`));
+    .sort((a, b) => {
+      const cmp = `${a.tx.fecha} ${a.tx.hora ?? '00:00'}`.localeCompare(
+        `${b.tx.fecha} ${b.tx.hora ?? '00:00'}`
+      );
+      return cmp !== 0 ? cmp : a.idx - b.idx;
+    })
+    .map(({ tx }) => tx);
 
   let runningBalance = 0;
   return relevant.map((tx) => {
@@ -65,10 +143,10 @@ export const buildAccountLedger = (
     else if (tx.tipo === 'transferencia') {
       efecto = tx.cuentaDestino === account ? tx.monto : -tx.monto;
     }
-    runningBalance += efecto;
+    runningBalance = round2(runningBalance + efecto);
     return {
       ...tx,
-      efectoEnCuenta: efecto,
+      efectoEnCuenta: round2(efecto),
       saldoAcumulado: runningBalance,
     };
   });
@@ -88,7 +166,7 @@ export const groupExpensesByCategory = (
     const current = map.get(tx.categoria) ?? { cantidad: 0, total: 0 };
     map.set(tx.categoria, {
       cantidad: current.cantidad + 1,
-      total: current.total + tx.monto,
+      total: round2(current.total + tx.monto),
     });
   }
 

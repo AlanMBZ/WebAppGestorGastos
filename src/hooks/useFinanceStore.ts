@@ -21,7 +21,7 @@ export const useFinanceStore = () => {
       ...tx,
       id: crypto.randomUUID(),
     };
-    setTransactions((prev) => [newTx, ...prev]);
+    setTransactions((prev) => [...prev, newTx]);
   };
 
   const updateTransaction = (updated: Transaction) => {
@@ -36,17 +36,36 @@ export const useFinanceStore = () => {
 
   const importTransactions = (incoming: Transaction[], mode: 'merge' | 'replace') => {
     if (mode === 'replace') {
-      setTransactions(incoming);
-      return incoming.length;
+      const seen = new Set<string>();
+      const deduped = incoming.filter((tx) => {
+        if (seen.has(tx.id)) return false;
+        seen.add(tx.id);
+        return true;
+      });
+      setTransactions(deduped);
+      return deduped.length;
     }
-    let addedCount = 0;
-    setTransactions((prev) => {
-      const existingIds = new Set(prev.map((t) => t.id));
-      const uniqueNew = incoming.filter((t) => !existingIds.has(t.id));
-      addedCount = uniqueNew.length;
-      return [...uniqueNew, ...prev];
-    });
-    return addedCount;
+
+    const existingIds = new Set(transactions.map((t) => t.id));
+    const seenIncoming = new Set<string>();
+    const uniqueNew: Transaction[] = [];
+
+    for (const tx of incoming) {
+      if (!existingIds.has(tx.id) && !seenIncoming.has(tx.id)) {
+        seenIncoming.add(tx.id);
+        uniqueNew.push(tx);
+      }
+    }
+
+    if (uniqueNew.length > 0) {
+      setTransactions((prev) => {
+        const currentIds = new Set(prev.map((t) => t.id));
+        const toAdd = uniqueNew.filter((t) => !currentIds.has(t.id));
+        return [...prev, ...toAdd];
+      });
+    }
+
+    return uniqueNew.length;
   };
 
   const bankSummary = useMemo(

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileSpreadsheet, FileText, Upload } from 'lucide-react';
 import { dataExchangeService } from '../services/dataExchangeService';
 import { pdfReportService } from '../services/pdfReportService';
@@ -9,26 +9,41 @@ interface ExportImportBarProps {
   onImport: (incoming: Transaction[], mode: 'merge' | 'replace') => number;
 }
 
+interface FeedbackState {
+  text: string;
+  isError: boolean;
+}
+
 export function ExportImportBar({ transactions, onImport }: ExportImportBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     try {
       const content = await file.text();
-      const parsed = dataExchangeService.parseImportedFile(content);
+      const { transactions: parsed, skipped } = dataExchangeService.parseImportedFile(content);
       const count = onImport(parsed, importMode);
-      setFeedback(
-        importMode === 'replace'
-          ? `Se cargaron ${count} movimientos reemplazando el historial actual.`
-          : `Se importaron ${count} movimientos nuevos sin duplicar registros existentes.`
-      );
+      const skippedNote =
+        skipped > 0
+          ? ` (${skipped} registro${skipped === 1 ? '' : 's'} inválido${skipped === 1 ? '' : 's'} omitido${skipped === 1 ? '' : 's'}).`
+          : '';
+
+      setFeedback({
+        text:
+          importMode === 'replace'
+            ? `Se cargaron ${count} movimientos reemplazando el historial actual.${skippedNote}`
+            : `Se importaron ${count} movimientos nuevos sin duplicar registros existentes.${skippedNote}`,
+        isError: false,
+      });
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Error al leer el archivo.');
+      setFeedback({
+        text: err instanceof Error ? err.message : 'Error al leer el archivo.',
+        isError: true,
+      });
     } finally {
       e.target.value = '';
     }
@@ -109,8 +124,12 @@ export function ExportImportBar({ transactions, onImport }: ExportImportBarProps
       </div>
 
       {feedback && (
-        <p className="mt-2.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-800">
-          {feedback}
+        <p
+          className={`mt-2.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+            feedback.isError ? 'bg-rose-50 text-rose-800' : 'bg-blue-50 text-blue-800'
+          }`}
+        >
+          {feedback.text}
         </p>
       )}
     </div>

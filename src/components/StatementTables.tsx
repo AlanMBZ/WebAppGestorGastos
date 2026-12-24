@@ -18,6 +18,18 @@ interface StatementTablesProps {
 const fmt = (n: number) =>
   new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(n);
 
+const toCleanTransaction = (row: StatementLedgerRow): Transaction => ({
+  id: row.id,
+  fecha: row.fecha,
+  ...(row.hora ? { hora: row.hora } : {}),
+  concepto: row.concepto,
+  monto: row.monto,
+  tipo: row.tipo,
+  cuenta: row.cuenta,
+  ...(row.cuentaDestino ? { cuentaDestino: row.cuentaDestino } : {}),
+  categoria: row.categoria,
+});
+
 export function StatementTables({
   bankLedger,
   walletLedger,
@@ -28,14 +40,19 @@ export function StatementTables({
   const [selectedCategory, setSelectedCategory] = useState<string>('TODAS');
 
   const allCategories = Array.from(
-    new Set([...bankLedger, ...walletLedger].map((item) => item.categoria))
+  new Set<string>([...bankLedger, ...walletLedger].map((item) => item.categoria))
   );
+
+  const effectiveCategory =
+    selectedCategory === 'TODAS' || allCategories.includes(selectedCategory)
+      ? selectedCategory
+      : 'TODAS';
 
   const filterRows = (rows: StatementLedgerRow[]) => {
     const filtered =
-      selectedCategory === 'TODAS'
+      effectiveCategory === 'TODAS'
         ? rows
-        : rows.filter((r) => r.categoria === selectedCategory);
+        : rows.filter((r) => r.categoria === effectiveCategory);
     return [...filtered].reverse();
   };
 
@@ -114,7 +131,7 @@ export function StatementTables({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => onEdit(row)}
+                            onClick={() => onEdit(toCleanTransaction(row))}
                             className="rounded p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-600"
                             title="Editar movimiento"
                           >
@@ -149,7 +166,7 @@ export function StatementTables({
           <span>Filtrar tablas por categoría:</span>
         </div>
         <select
-          value={selectedCategory}
+          value={effectiveCategory}
           onChange={(e) => setSelectedCategory(e.target.value)}
           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none"
         >

@@ -49,6 +49,7 @@ export function App() {
         />
 
         <TransactionForm
+          key={editingTx?.id ?? 'new'}
           editingTx={editingTx}
           onAdd={addTransaction}
           onUpdate={updateTransaction}
